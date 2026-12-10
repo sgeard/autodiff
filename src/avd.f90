@@ -58,6 +58,8 @@ module AVD
     type, extends(avd_d2) :: avd_d3
         real(8) :: d3 = 0
         contains
+        procedure            :: set_from_avd3
+        generic, public      :: assignment(=) => set_from_avd3
         procedure            :: avd3_equals_avd3
         generic, public      :: operator(==) => avd3_equals_avd3
         procedure, public    :: as_string => as_string_d3
@@ -66,6 +68,8 @@ module AVD
     type, extends(avd_d3) :: avd_d4
         real(8) :: d4 = 0
         contains
+        procedure            :: set_from_avd4
+        generic, public      :: assignment(=) => set_from_avd4
         procedure            :: avd4_equals_avd4
         generic, public      :: operator(==) => avd4_equals_avd4
         procedure, public    :: as_string => as_string_d4

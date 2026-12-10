@@ -3,3 +3,9 @@ obj_*/
 avd
 avd_d
 foptions.mk
+
+# per-compiler executables from test/run_parent_component_test.sh
+parent_component_test.ifx
+parent_component_test.gfortran
+parent_component_test.flang
+parent_component_test.lfortran
