@@ -1,6 +1,6 @@
 name = "avd"
-version = "0.1.0"
-license = "license"
+version = "1.0.0"
+license = "MIT"
 author = "sgeard"
 maintainer = "geardsj@gmail.com"
 copyright = "Copyright 2020, sgeard"
