@@ -90,14 +90,15 @@
 
 
 module auto_diff
+  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
   implicit none
   
   public :: auto_var
   public :: set_val, make_var, make_const, get_val, get_der, create
   public :: operator(==), operator(+), operator(-), operator(*), operator(/), operator(**), assignment(=)
-  public :: operator(<), operator(>)
+  public :: operator(<), operator(>), operator(<=), operator(>=)
   public :: cos, sin, tan, sqrt, operator(.dot.), operator(.cross.)
-  public :: cosh, sinh, tanh, exp, log
+  public :: cosh, sinh, tanh, exp, log, norm2
 
   
 #ifdef UTEST
@@ -305,12 +306,23 @@ contains
     type(auto_var), intent(out) :: a(:)
     type(auto_var), intent(in) :: b(:)
     integer :: i
-    do i=1,size(b)
+    integer :: n
+    ! Elements of a beyond the length of b have no source: NaN
+    n = min(size(a), size(b))
+    do i=1,n
       a(i)%x = b(i)%x
       a(i)%d = b(i)%d
     end do
+    a(n+1:) = nan_var()
   end subroutine assign_v
   
+  ! The value used where a result does not exist (mismatched array lengths)
+  function nan_var() result(m)
+    type(auto_var) :: m
+    m%x = ieee_value(1.0d0, ieee_quiet_nan)
+    m%d = m%x
+  end function nan_var
+
   function cross_x_y(a, b)
     type(auto_var) :: cross_x_y(3)
     type(auto_var), intent(in) :: a(3), b(3)
@@ -341,6 +353,12 @@ contains
     type(auto_var) :: dot_x_y
     type(auto_var), intent(in) :: x(:), y(:)
     integer :: i
+    ! A dot product of different lengths has no value: NaN, not a
+    ! silently truncated sum
+    if (size(x) /= size(y)) then
+       dot_x_y = nan_var()
+       return
+    end if
     dot_x_y%d = 0
     do i=1,size(x)
        dot_x_y = dot_x_y + x(i)*y(i)
@@ -351,10 +369,10 @@ contains
     type(auto_var) :: dot_r_x
     real(8), intent(in) :: r(:)
     type(auto_var), intent(in) :: x(:)
-    type(auto_var) :: s(size(x))
+    type(auto_var) :: s(size(r))
     integer :: i
-    do i=1,size(x)
-       call set_val(s(i),r(i))
+    do i=1,size(r)
+       call set_val(s(i),r(i),.false.)
     end do
     dot_r_x = dot_x_y(s, x)
   end function dot_r_x
@@ -363,10 +381,10 @@ contains
     type(auto_var) :: dot_x_r
     real(8), intent(in) :: r(:)
     type(auto_var), intent(in) :: x(:)
-    type(auto_var) :: s(size(x))
+    type(auto_var) :: s(size(r))
     integer :: i
-    do i=1,size(x)
-       call set_val(s(i),r(i))
+    do i=1,size(r)
+       call set_val(s(i),r(i),.false.)
     end do
     dot_x_r = dot_x_y(s, x)
   end function dot_x_r
@@ -403,20 +421,20 @@ contains
     type(auto_var), intent(inout) :: x
     real(8), intent(in) :: v
     logical, optional, intent(in) :: isvar
+    ! Without isvar the result is a variable (d = 1), as a fresh auto_var is
     x%x = v
-    if (present(isvar)) then
-       x%d = merge(1,0,isvar)
-    end if
+    x%d = 1
+    if (present(isvar)) x%d = merge(1,0,isvar)
   end subroutine set_val_r
 
   subroutine set_val_n(x, v, isvar)
     type(auto_var), intent(inout) :: x
     integer, intent(in) :: v
     logical, optional, intent(in) :: isvar
+    ! Without isvar the result is a variable (d = 1), as a fresh auto_var is
     x%x = v
-    if (present(isvar)) then
-       x%d = merge(1,0,isvar)
-    end if
+    x%d = 1
+    if (present(isvar)) x%d = merge(1,0,isvar)
   end subroutine set_val_n
 
    subroutine make_var_s(x, f)
@@ -605,11 +623,14 @@ contains
     real(8), intent(in) :: r(:)
     type(auto_var), intent(in) :: x(:)
     type(auto_var) :: m(size(r))
-    integer :: i
+    integer :: i, n
     if (debug_level > 0) write(*,'(a)') 'sub_r_x_a'
-    do i=1, size(r)
+    ! Elements beyond the length of x have no value: NaN
+    n = min(size(r), size(x))
+    do i=1, n
        m(i) = r(i) - x(i)
     end do
+    m(n+1:) = nan_var()
   end function sub_r_x_a
 
   function sub_x_n(x, r) result(m)
@@ -741,9 +762,13 @@ contains
     type(auto_var), intent(in) :: x
     type(auto_var), intent(in) :: y
     if (debug_level > 0) write(*,'(a)') 'pow_x_x'
-    stop '[pow_x_x] not yet implemented'
-    m%x = x%x ** y%x
-    m%d = x%d * (1 + log(x%x))*m%x
+    if (y%d == 0) then
+       ! constant exponent: the power rule, valid for any base
+       m = pow_x_r(x, y%x)
+    else
+       m%x = x%x ** y%x
+       m%d = m%x * (y%d * log(x%x) + y%x * x%d / x%x)
+    end if
   end function pow_x_x
 
   function pow_x_n(x, r) result(m)
@@ -752,7 +777,11 @@ contains
     integer, intent(in) :: r
     if (debug_level > 0) write(*,'(a)') 'x**n'
     m%x = x%x ** r
-    m%d = x%d * r*x%x ** (r-1)
+    if (r == 0) then
+       m%d = 0
+    else
+       m%d = x%d * r*x%x ** (r-1)
+    end if
   end function pow_x_n
 
   function pow_x_r(x, r) result(m)
@@ -760,8 +789,13 @@ contains
     type(auto_var), intent(in) :: x
     real(8), intent(in) :: r
     if (debug_level > 0) write(*,'(a)') 'x**r'
-    m%x = x%x ** r
-    m%d = x%d * r*x%x ** (r-1)
+    if (r == aint(r) .and. abs(r) < 1.0d9) then
+       ! integral exponent: integer power, so a negative base is defined
+       m = pow_x_n(x, int(r))
+    else
+       m%x = x%x ** r
+       m%d = x%d * r*x%x ** (r-1)
+    end if
   end function pow_x_r
 
   function pow_n_x(r, x) result(m)
@@ -829,7 +863,8 @@ contains
     type(auto_var) :: m
     type(auto_var), intent(in) :: x
     if (debug_level > 0) write(*,'(a)') 'tanh_x_r'
-    m  = div_x_x(sinh(x),cosh(x))
+    m%x = tanh(x%x)
+    m%d = x%d * (1 - m%x**2)
   end function tanh_x_r
 
   function log_x_r(x) result(m)
@@ -845,7 +880,7 @@ contains
     type(auto_var), intent(in) :: x
     if (debug_level > 0) write(*,'(a)') 'exp_x_r'
     m%x = exp(x%x)
-    m%d = m%x
+    m%d = x%d * m%x
   end function exp_x_r
  
 
@@ -853,11 +888,13 @@ contains
   !
   ! Unit test
 #ifdef UTEST
-  subroutine utest
+  subroutine utest(nfail)
+    integer, intent(out) :: nfail
 
     type(auto_var) :: x, y, z, f, u(2), s(3), t(3), v(3)
     real(8) :: e = exp(1.0d0)
 
+    nfail = 0
     call set_val(x,3)
     y = x**2
     call testResult('x**2',auto_var(9,6),y)
@@ -901,8 +938,19 @@ contains
     y = 2**x
     call testResult('2**x',auto_var(2**4,2**4*log(2.0d0)),y)
 
-!!$    y = x**x  ! - not yet correctly implemented
-!!$    call testResult('x**x',auto_var(4**4,(1+log(4.0d0))*4**4),y)
+    y = x**x
+    call testResult('x**x',auto_var(4**4,(1+log(4.0d0))*4**4),y)
+
+    ! Test dot product with constant reals (fixes dot_r_x / dot_x_r bug)
+    block
+        type(auto_var) :: u_dot(2), y_dot
+        call set_val(u_dot(1),3.0d0,.true.)
+        call set_val(u_dot(2),4.0d0,.false.)
+        y_dot = [2.0d0, 5.0d0] .dot. u_dot
+        call testResult('dot_r_x',auto_var(26.0d0,2.0d0),y_dot)
+        y_dot = u_dot .dot. [2.0d0, 5.0d0]
+        call testResult('dot_x_r',auto_var(26.0d0,2.0d0),y_dot)
+    end block
 
     call set_val(x,1)
     y = sin(x)
@@ -975,6 +1023,51 @@ contains
     call testResult('log(4 + x**2)', &
          auto_var(log(4.0d0 + 3**2),2*3/(4.0+3**2)),f)
          
+    ! exp carries the chain rule; a constant has derivative zero
+    call set_val(x,0.5d0,.true.)
+    f = exp(2*x)
+    call testResult('exp(2x)',auto_var(exp(1.0d0),2*exp(1.0d0)),f)
+    call set_val(y,2,.false.)
+    f = exp(y)
+    call testResult('exp(constant)',auto_var(exp(2.0d0),0.0d0),f)
+
+    ! powers at zero and with a negative base
+    call set_val(x,0,.true.)
+    f = x**0
+    call testResult('x**0 at 0',auto_var(1,0),f)
+    call set_val(x,-1,.true.)
+    call set_val(y,2,.false.)
+    f = x**y
+    call testResult('x**c at x = -1, c constant',auto_var(1,-2),f)
+    f = x**3.0d0
+    call testResult('x**3.0 at x = -1',auto_var(-1,3),f)
+
+    ! tanh does not overflow
+    call set_val(x,1000,.true.)
+    f = tanh(x)
+    call testResult('tanh(1000)',auto_var(1,0),f)
+    call set_val(x,0.5d0,.true.)
+    f = tanh(2*x)
+    call testResult('tanh(2x)',auto_var(tanh(1.0d0),2*(1-tanh(1.0d0)**2)),f)
+
+    ! A plain set_val resets the derivative left by an earlier result
+    call set_val(x,3,.true.)
+    y = x**2
+    call set_val(y,2)
+    call testResult('set_val after a result',auto_var(2,1),y)
+
+    ! Mismatched lengths give NaN, not a truncated result
+    call set_val(s(1),1,.true.) ; call set_val(s(2),2,.false.) ; call set_val(s(3),3,.false.)
+    f = s .dot. u
+    if (f%x /= f%x .and. f%d /= f%d) then
+       write(*,'(a)') 'passed :: dot of different lengths is NaN'
+    else
+       write(*,'(a)') 'FAILED :: dot of different lengths is NaN'
+       nfail = nfail + 1
+    end if
+    f = s .dot. s
+    call testResult('dot of equal lengths',auto_var(14,2),f)
+
     ! The example in the comment at the top with call sequence
     block
         type(auto_var) :: f, x
@@ -996,6 +1089,7 @@ contains
       if (res == ref) then
          write(*,'(a)') 'passed'//' :: '//str
       else
+         nfail = nfail + 1
          write(*,'(2(a,f0.6))') 'FAILED :: '//str//' => ', res%x - ref%x,' ; ', res%d - ref%d
       end if
     end subroutine testResult
@@ -1007,6 +1101,21 @@ end module auto_diff
 #ifdef UTEST
 program tauto
   use auto_diff
-  call utest
+  integer :: nfail
+  call utest(nfail)
+  ! norm2 must be reachable from outside the module
+  block
+    type(auto_var) :: u(2), n
+    call make_var([3.0d0, 4.0d0], u, 1)
+    n = norm2(u)
+    if (abs(get_val(n) - 5) < 1.0d-12 .and. abs(get_der(n) - 0.6d0) < 1.0d-12) then
+       write(*,'(a)') 'passed :: norm2 from outside the module'
+    else
+       write(*,'(a)') 'FAILED :: norm2 from outside the module'
+       nfail = nfail + 1
+    end if
+  end block
+  write(*,'(a,i0,a)') 'auto_diff: ',nfail,' failed'
+  if (nfail > 0) error stop 1
 end program tauto
 #endif

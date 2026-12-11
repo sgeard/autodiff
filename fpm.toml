@@ -8,7 +8,7 @@ copyright = "Copyright 2020, sgeard"
 [build]
    auto-executables = false
    auto-tests = true
-   auto-examples = false
+   auto-examples = true
    module-naming = false
 
 [install]

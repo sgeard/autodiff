@@ -9,3 +9,9 @@ parent_component_test.ifx
 parent_component_test.gfortran
 parent_component_test.flang
 parent_component_test.lfortran
+depends.mk
+foptions_*.mk
+autodiff_utest
+intersection
+intersector
+libavd_*.tar.gz
